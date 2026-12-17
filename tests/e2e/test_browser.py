@@ -80,6 +80,21 @@ def screenshot(page, name):
     page.screenshot(path=f".local/screenshots/{name}.png", full_page=True)
 
 
+def assert_raised(button):
+    shadow = button.evaluate("e => getComputedStyle(e).boxShadow")
+    assert "0px 2px 0px" in shadow and "inset" not in shadow
+
+
+def click_with_shadow_check(page, button):
+    button.hover()
+    assert_raised(button)
+    before_press = button.bounding_box()
+    page.mouse.down()
+    expect(button).to_have_css("box-shadow", re.compile("inset"))
+    assert button.bounding_box() == before_press
+    page.mouse.up()
+
+
 @pytest.mark.parametrize("width", [360, 390, 768, 1280])
 def test_B01_B02_B04_B05_B06_mobile_flow(browser, live_server, width):
     context = browser.new_context(viewport={"width": width, "height": 900}, device_scale_factor=1)
@@ -87,6 +102,7 @@ def test_B01_B02_B04_B05_B06_mobile_flow(browser, live_server, width):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     login(page, live_server.url)
+    expect(page.locator("nav .quiet")).to_have_css("box-shadow", "none")
     assert page.locator('input[type="checkbox"]:not(:checked)').count() == 0
     expect(page.get_by_role("button", name="条件を適用")).to_be_hidden()
     page.locator("#study-settings summary").filter(has_text="科目").click()
@@ -103,6 +119,7 @@ def test_B01_B02_B04_B05_B06_mobile_flow(browser, live_server, width):
     assert page.get_by_role("button", name="わからない", exact=True).bounding_box()["height"] >= 44
     expect(page.locator(".choice-zoom")).to_have_count(1)
     zoom_button = page.locator(".figure").first
+    assert_raised(zoom_button)
     zoom_button.focus()
     page.keyboard.press("Enter")
     expect(page.locator("dialog")).to_be_visible()
@@ -121,14 +138,19 @@ def test_B01_B02_B04_B05_B06_mobile_flow(browser, live_server, width):
     page.keyboard.press("Escape")
     page.evaluate("() => window.imageDialogClosed")
     expect(zoom_button).to_be_focused()
-    page.locator(".choice[value=second]").focus()
-    assert (
-        page.locator(".choice[value=second]").evaluate("e=>getComputedStyle(e).outlineStyle")
-        != "none"
-    )
+    choice = page.locator(".choice[value=second]")
+    choice.focus()
+    expect(choice).to_have_css("outline-style", "solid")
+    assert_raised(choice)
+    boxes = [button.bounding_box() for button in page.locator(".choices button").all()]
+    for above, below in zip(boxes, boxes[1:]):
+        assert above["y"] + above["height"] + 2 < below["y"]
     before = page.url
     page.keyboard.press("Enter")
     expect(page.get_by_role("heading", name="○ 正解", exact=True)).to_be_visible()
+    expect(choice).to_be_disabled()
+    expect(choice).to_have_css("box-shadow", "none")
+    expect(page.locator('[name="unknown"]')).to_have_css("box-shadow", "none")
     assert page.url == before
     assert page.locator("#result").get_attribute("aria-live") == "polite"
     expect(page.locator("#send-status")).to_be_empty()
@@ -138,14 +160,17 @@ def test_B01_B02_B04_B05_B06_mobile_flow(browser, live_server, width):
     container = page.locator("#result .next").bounding_box()
     first_offset = primary["y"] - container["y"]
     screenshot(page, f"study-{width}")
-    page.get_by_role("link", name="次の問題", exact=True).click()
+    click_with_shadow_check(page, page.get_by_role("link", name="次の問題", exact=True))
     expect(page.get_by_role("heading", name="2 / 3 問目")).to_be_visible()
-    page.locator(".choice").first.click()
+    click_with_shadow_check(page, page.locator(".choice").first)
     expect(page.get_by_role("link", name="次の問題", exact=True)).to_be_visible()
+    expect(page.locator(".settings-link")).to_have_css("box-shadow", "none")
+    assert_raised(page.get_by_role("link", name="前の問題", exact=True))
     previous = page.get_by_role("link", name="前の問題", exact=True).bounding_box()
     primary = page.get_by_role("link", name="次の問題", exact=True).bounding_box()
     container = page.locator("#result .next").bounding_box()
     assert abs(previous["y"] - primary["y"]) <= 2
+    assert previous["x"] + previous["width"] < primary["x"]
     assert abs(primary["y"] - container["y"] - first_offset) <= 2
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     page.get_by_role("link", name="学習の記録", exact=True).click()
@@ -387,12 +412,15 @@ def test_clear_topics_and_reselect(browser, live_server, width):
     assert (
         page.locator('[name="subjects"]:not(:checked), [name="papers"]:not(:checked)').count() == 0
     )
-    expect(page.get_by_role("button", name="学習を始める")).to_be_disabled()
+    start = page.get_by_role("button", name="学習を始める")
+    expect(start).to_be_disabled()
+    expect(start).to_have_css("box-shadow", "none")
     expect(page.locator(".count")).to_have_count(0)
     page.locator('[name="topics"]').first.check()
     expect(page.locator("#id_topics_error")).to_be_empty()
     expect(page.locator(".count strong")).to_have_text("3")
-    expect(page.get_by_role("button", name="学習を始める")).to_be_enabled()
+    expect(start).to_be_enabled()
+    assert_raised(start)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     screenshot(page, f"clear-topics-{width}")
     context.close()
